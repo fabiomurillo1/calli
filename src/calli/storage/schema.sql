@@ -72,3 +72,60 @@ CREATE INDEX IF NOT EXISTS idx_papers_primary_category ON papers(primary_categor
 CREATE INDEX IF NOT EXISTS idx_papers_published ON papers(published);
 CREATE INDEX IF NOT EXISTS idx_paper_authors_author ON paper_authors(author_id);
 CREATE INDEX IF NOT EXISTS idx_paper_categories_category ON paper_categories(category_code);
+
+-- The anisotropy correction (mean vector + top variance components) fit on
+-- the whole embedded corpus. Fitting this is expensive (dominated by an
+-- SVD over every embedding); applying an already-fit correction to a
+-- vector is cheap. Keeping this split - fit rarely, apply often - is what
+-- makes checking a small project cache actually cheaper than a full
+-- corpus search, rather than costing the same thing either way.
+CREATE TABLE IF NOT EXISTS corpus_correction (
+    model         TEXT NOT NULL,
+    n_components  INTEGER NOT NULL,
+    mean_vector   BLOB NOT NULL,
+    components    BLOB NOT NULL,   -- top-N direction vectors, flattened
+    dim           INTEGER NOT NULL,
+    corpus_size   INTEGER NOT NULL,  -- paper_embeddings count this was fit on
+    computed_at   TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (model, n_components)
+);
+
+-- A research project/thread: holds a drifting "topic centroid" (an
+-- exponential moving average of past question embeddings) that both the
+-- paper cache and conversation continuity hang off of.
+CREATE TABLE IF NOT EXISTS projects (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    name            TEXT NOT NULL,
+    centroid        BLOB,          -- NULL until the first question is asked
+    centroid_model  TEXT,
+    created_at      TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at      TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Papers currently considered "hot" for a project: still close enough to
+-- its centroid to skip a full corpus search. Rows get refreshed when
+-- reused, and removed once they fall below the relevance threshold.
+CREATE TABLE IF NOT EXISTS project_paper_cache (
+    project_id        INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    paper_id          TEXT NOT NULL REFERENCES papers(arxiv_id) ON DELETE CASCADE,
+    relevance_score   REAL NOT NULL,
+    first_seen_at     TEXT NOT NULL DEFAULT (datetime('now')),
+    last_surfaced_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    times_surfaced    INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (project_id, paper_id)
+);
+
+-- Conversation memory: the literal question/answer history for a project,
+-- separate from the paper cache above (one tracks WHICH PAPERS matter,
+-- this tracks WHAT WAS ASKED AND ANSWERED).
+CREATE TABLE IF NOT EXISTS project_turns (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id        INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    question          TEXT NOT NULL,
+    answer            TEXT NOT NULL,
+    cited_paper_ids   TEXT,   -- JSON array of arxiv_ids
+    created_at        TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_project_paper_cache_project ON project_paper_cache(project_id);
+CREATE INDEX IF NOT EXISTS idx_project_turns_project ON project_turns(project_id);
