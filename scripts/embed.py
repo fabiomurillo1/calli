@@ -9,11 +9,12 @@ Example:
     python scripts/embed.py --batch-size 4 --db-path data/calli.db
 """
 from __future__ import annotations
+
 import argparse
 from pathlib import Path
 
 from calli.embeddings.specter2 import MODEL_NAME, Specter2Embedder
-from calli.storage.db import get_connection, init_db, papers_missing_embedding, upsert_embedding
+from calli.storage.db import fit_correction, get_connection, init_db, papers_missing_embedding, upsert_embedding
 
 DEFAULT_DB_PATH = Path(__file__).resolve().parents[1] / "data" / "calli.db"
 
@@ -43,6 +44,12 @@ def main() -> None:
 
     for (arxiv_id, _, _), vector in zip(rows, vectors):
         upsert_embedding(conn, arxiv_id, MODEL_NAME, vector)
+
+    # The corpus of embeddings just changed, so the anisotropy correction
+    # fit on the old corpus is stale. Refit it now (the expensive part) so
+    # the first question you ask afterwards doesn't pay for it.
+    print("Refitting anisotropy correction on the updated corpus...")
+    fit_correction(conn, MODEL_NAME)
 
     conn.close()
     print(f"Embedded and stored {len(rows)} paper(s) -> {db_path}")
