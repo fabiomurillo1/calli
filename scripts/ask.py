@@ -35,7 +35,7 @@ DEFAULT_DB_PATH = Path(__file__).resolve().parents[1] / "data" / "calli.db"
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Ask Calli a research question")
-    parser.add_argument("question", help="Your question, in natural language")
+    parser.add_argument("question", nargs="+", help="Your question, in natural language")
     parser.add_argument("--top-k", type=int, default=5)
     parser.add_argument("--db-path", default=None)
     parser.add_argument(
@@ -55,6 +55,7 @@ def main() -> None:
         help="Skip the LLM synthesis step and just show ranked papers",
     )
     args = parser.parse_args()
+    args.question = " ".join(args.question)
 
     db_path = Path(args.db_path) if args.db_path else DEFAULT_DB_PATH
 
